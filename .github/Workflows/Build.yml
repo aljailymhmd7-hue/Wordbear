@@ -1,0 +1,101 @@
+name: Build WordBear Premium APK
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Accept Android Licenses & Install SDK 35
+        run: |
+          echo "Accepting all licenses"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Auto Increment Version
+        id: version
+        run: |
+          BUILD_FILE="app/build.gradle"
+          CURRENT_CODE=$(grep -oP 'versionCode\s+\K\d+' $BUILD_FILE)
+          NEW_CODE=$((CURRENT_CODE + 1))
+          NEW_NAME="1.0.${NEW_CODE}"
+          echo "version_code=$NEW_CODE" >> $GITHUB_OUTPUT
+          echo "version_name=$NEW_NAME" >> $GITHUB_OUTPUT
+          sed -i "s/versionCode $CURRENT_CODE/versionCode $NEW_CODE/" $BUILD_FILE
+          sed -i "s/versionName \".*\"/versionName \"$NEW_NAME\"/" $BUILD_FILE
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add $BUILD_FILE
+          git commit -m "Bump version to $NEW_NAME [skip ci]" || echo "No changes"
+          git push || echo "Push failed"
+
+      - name: Generate Fixed Keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
+          else
+            keytool -genkey -v -keystore app/release.keystore -alias wordbear -keyalg RSA -keysize 2048 -validity 10000 -storepass Elgaily123 -keypass Elgaily123 -dname "CN=Elgaily, OU=WordBear, O=Elgaily Games, L=Atbara, ST=River Nile, C=SD"
+          fi
+
+      - name: Grant Execute Permission
+        run: chmod +x gradlew
+
+      - name: Build Google APK
+        run: ./gradlew assembleGoogleRelease -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore -Pandroid.injected.signing.store.password=Elgaily123 -Pandroid.injected.signing.key.alias=wordbear -Pandroid.injected.signing.key.password=Elgaily123
+
+      - name: Build Amazon APK
+        run: ./gradlew assembleAmazonRelease -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore -Pandroid.injected.signing.store.password=Elgaily123 -Pandroid.injected.signing.key.alias=wordbear -Pandroid.injected.signing.key.password=Elgaily123
+
+      - name: Rename APKs
+        run: |
+          VERSION="${{ steps.version.outputs.version_name }}"
+          mkdir -p release-apks
+          cp app/build/outputs/apk/google/release/*.apk release-apks/WordBear-v${VERSION}-google.apk
+          cp app/build/outputs/apk/amazon/release/*.apk release-apks/WordBear-v${VERSION}-amazon.apk
+          ls -lh release-apks/
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version_name }}
+          name: WordBear v${{ steps.version.outputs.version_name }}
+          files: release-apks/*.apk
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordBear-APKs-v${{ steps.version.outputs.version_name }}
+          path: release-apks/*.apk
+
+      - name: Save Keystore
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordBear-Keystore-KEEP-SAFE
+          path: app/release.keystore
+
+      - name: Clean
+        if: always()
+        run: rm -f app/release.keystore
