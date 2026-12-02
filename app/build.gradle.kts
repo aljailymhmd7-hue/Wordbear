@@ -82,9 +82,9 @@ secrets {
 signingConfigs {
     release {
         storeFile file("release.keystore")
-        storePassword System.getenv("KEYSTORE_PASSWORD")
-        keyAlias System.getenv("KEY_ALIAS")
-        keyPassword System.getenv("KEY_PASSWORD")
+        storePassword "Elgaily123"
+        keyAlias "wordbear"
+        keyPassword "Elgaily123"
     }
 }
 
