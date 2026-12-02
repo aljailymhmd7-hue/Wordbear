@@ -19,7 +19,6 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
       - name: Setup JDK 17
@@ -31,14 +30,6 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
 
       - name: Auto Increment Version
         id: version
@@ -57,26 +48,33 @@ jobs:
           git commit -m "Bump version to $NEW_NAME [skip ci]" || echo "No changes"
           git push || echo "Push failed"
 
-      - name: Decode Keystore
+      - name: Generate Fixed Keystore for Game
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
+          # لو في keystore قديم من Secrets استخدمو، لو مافي اعمل واحد ثابت
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
+            echo "Using keystore from Secrets"
+          else
+            echo "No secret found - Creating fixed keystore for com.elgaily.wordbear.kids"
+            keytool -genkey -v \
+              -keystore app/release.keystore \
+              -alias wordbear \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass Elgaily123 \
+              -keypass Elgaily123 \
+              -dname "CN=Elgaily, OU=WordBear, O=Elgaily Games, L=Atbara, ST=River Nile, C=SD"
+            echo "Fixed keystore created"
+          fi
+          ls -lh app/release.keystore
 
       - name: Grant Execute Permission
         run: chmod +x gradlew
 
       - name: Build Google APK
-        run: ./gradlew assembleGoogleRelease
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleGoogleRelease -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore -Pandroid.injected.signing.store.password=Elgaily123 -Pandroid.injected.signing.key.alias=wordbear -Pandroid.injected.signing.key.password=Elgaily123
 
       - name: Build Amazon APK
-        run: ./gradlew assembleAmazonRelease
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleAmazonRelease -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore -Pandroid.injected.signing.store.password=Elgaily123 -Pandroid.injected.signing.key.alias=wordbear -Pandroid.injected.signing.key.password=Elgaily123
 
       - name: Rename APKs
         run: |
@@ -91,6 +89,10 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version_name }}
           name: WordBear v${{ steps.version.outputs.version_name }}
+          body: |
+            Package: com.elgaily.wordbear.kids
+            Version: ${{ steps.version.outputs.version_name }}
+            Signed with fixed keystore
           files: release-apks/*.apk
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -99,7 +101,13 @@ jobs:
         with:
           name: WordBear-APKs-v${{ steps.version.outputs.version_name }}
           path: release-apks/*.apk
-          retention-days: 30
+
+      - name: Save Fixed Keystore as Artifact (Keep it safe!)
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordBear-Keystore-KEEP-SAFE
+          path: app/release.keystore
+          retention-days: 90
 
       - name: Clean Keystore
         if: always()
