@@ -1,0 +1,6 @@
+{
+  "name": "WordBear",
+  "description": "Educational kawaii honey-bear game for kids ages 3-8 with 500 levels across Colors, Shapes, Letters, Numbers, and Words.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
